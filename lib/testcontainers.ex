@@ -192,7 +192,7 @@ defmodule Testcontainers do
     GenServer.call(name, call, @timeout)
   end
 
-  defp register_ryuk_filter(container, docker_hostname, session_id, retry_on_closed \\ true) do
+  defp register_ryuk_filter(container, docker_hostname, session_id) do
     with {:ok, socket} <- create_ryuk_socket(container, docker_hostname) do
       result =
         try do
@@ -205,9 +205,9 @@ defmodule Testcontainers do
         :ok ->
           :ok
 
-        {:error, {:failed_to_register_ryuk_filter, :closed}} when retry_on_closed ->
-          # Ryuk may close the connection after sending ACK; retry once with a fresh connection
-          register_ryuk_filter(container, docker_hostname, session_id, false)
+        {:error, {:failed_to_register_ryuk_filter, :closed}} ->
+          # Ryuk may close the connection after sending ACK; retry with a fresh connection
+          register_ryuk_filter(container, docker_hostname, session_id)
 
         error ->
           error
