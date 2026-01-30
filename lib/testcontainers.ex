@@ -21,6 +21,7 @@ defmodule Testcontainers do
   import Testcontainers.Container, only: [os_type: 0]
 
   @timeout 300_000
+  @max_ryuk_filter_attempts 10
 
   @doc """
   Starts the Testcontainers application.
@@ -192,7 +193,7 @@ defmodule Testcontainers do
     GenServer.call(name, call, @timeout)
   end
 
-  defp register_ryuk_filter(container, docker_hostname, session_id) do
+  defp register_ryuk_filter(container, docker_hostname, session_id, attempt \\ 0) do
     with {:ok, socket} <- create_ryuk_socket(container, docker_hostname) do
       result =
         try do
@@ -205,9 +206,9 @@ defmodule Testcontainers do
         :ok ->
           :ok
 
-        {:error, {:failed_to_register_ryuk_filter, :closed}} ->
+        {:error, {:failed_to_register_ryuk_filter, :closed}} when attempt < @max_ryuk_filter_attempts - 1 ->
           # Ryuk may close the connection after sending ACK; retry with a fresh connection
-          register_ryuk_filter(container, docker_hostname, session_id)
+          register_ryuk_filter(container, docker_hostname, session_id, attempt + 1)
 
         error ->
           error
