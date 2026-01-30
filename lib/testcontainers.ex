@@ -65,14 +65,12 @@ defmodule Testcontainers do
          {:ok, ryuk_container_id} <- Api.create_container(ryuk_config, conn),
          :ok <- Api.start_container(ryuk_container_id, conn),
          {:ok, container} <- Api.get_container(ryuk_container_id, conn),
-         {:ok, socket} <- create_ryuk_socket(container, docker_hostname),
-         :ok <- register_ryuk_filter(session_id, socket),
+         :ok <- register_ryuk_filter(container, docker_hostname, session_id),
          {:ok, properties} <- PropertiesParser.read_property_file() do
       Logger.info("Testcontainers initialized")
 
       {:ok,
        %{
-         socket: socket,
          conn: conn,
          docker_hostname: docker_hostname,
          session_id: session_id,
@@ -194,37 +192,30 @@ defmodule Testcontainers do
     GenServer.call(name, call, @timeout)
   end
 
-  defp create_ryuk_socket(container, docker_hostname, reattempt_count \\ 0)
+  defp register_ryuk_filter(container, docker_hostname, session_id, retry_on_closed \\ true) do
+    with {:ok, socket} <- create_ryuk_socket(container, docker_hostname) do
+      result =
+        try do
+          do_register_ryuk_filter(socket, session_id)
+        after
+          :gen_tcp.close(socket)
+        end
 
-  defp create_ryuk_socket(%Container{} = container, docker_hostname, reattempt_count)
-       when reattempt_count < 3 do
-    host_port = Container.mapped_port(container, 8080)
+      case result do
+        :ok ->
+          :ok
 
-    case :gen_tcp.connect(~c"#{docker_hostname}", host_port, [
-           :binary,
-           active: false,
-           packet: :line,
-           send_timeout: 10000
-         ]) do
-      {:ok, connected} ->
-        {:ok, connected}
+        {:error, {:failed_to_register_ryuk_filter, :closed}} when retry_on_closed ->
+          # Ryuk may close the connection after sending ACK; retry once with a fresh connection
+          register_ryuk_filter(container, docker_hostname, session_id, false)
 
-      {:error, :econnrefused} ->
-        Logger.info("Connection refused. Retrying... Attempt #{reattempt_count + 1}/3")
-        :timer.sleep(5000)
-        create_ryuk_socket(container, docker_hostname, reattempt_count + 1)
-
-      {:error, error} ->
-        {:error, error}
+        error ->
+          error
+      end
     end
   end
 
-  defp create_ryuk_socket(%Container{} = _container, _docker_hostname, _reattempt_count) do
-    Logger.info("Ryuk host refused to connect")
-    {:error, :econnrefused}
-  end
-
-  defp register_ryuk_filter(value, socket) do
+  defp do_register_ryuk_filter(socket, value) do
     :gen_tcp.send(
       socket,
       "label=#{container_sessionId_label()}=#{value}&" <>
@@ -241,6 +232,37 @@ defmodule Testcontainers do
       {:error, reason} ->
         {:error, {:failed_to_register_ryuk_filter, reason}}
     end
+  end
+
+  defp create_ryuk_socket(container, docker_hostname, reattempt_count \\ 0)
+
+  defp create_ryuk_socket(%Container{} = container, docker_hostname, reattempt_count)
+       when reattempt_count < 3 do
+    host_port = Container.mapped_port(container, 8080)
+
+    case :gen_tcp.connect(~c"#{docker_hostname}", host_port, [
+           :binary,
+           active: false,
+           packet: :line,
+           send_timeout: 10000
+         ]) do
+      {:ok, connected} ->
+        Logger.debug("Ryuk connection established")
+        {:ok, connected}
+
+      {:error, :econnrefused} ->
+        Logger.debug("Ryuk connection refused. Retrying... Attempt #{reattempt_count + 1}/3")
+        :timer.sleep(5000)
+        create_ryuk_socket(container, docker_hostname, reattempt_count + 1)
+
+      {:error, error} ->
+        {:error, error}
+    end
+  end
+
+  defp create_ryuk_socket(%Container{} = _container, _docker_hostname, _reattempt_count) do
+    Logger.info("Ryuk host refused to connect")
+    {:error, :econnrefused}
   end
 
   defp start_and_wait(config_builder, state) do
