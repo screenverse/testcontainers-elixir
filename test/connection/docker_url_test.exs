@@ -97,4 +97,26 @@ defmodule Testcontainers.DockerUrlTest do
       refute DockerUrl.https?(:foo)
     end
   end
+
+  describe "unix_socket?/1" do
+    test "is true for http+unix URLs" do
+      assert DockerUrl.unix_socket?(DockerUrl.construct("unix:///var/run/docker.sock"))
+    end
+
+    test "is false for tcp, http and https URLs" do
+      refute DockerUrl.unix_socket?("http://127.0.0.1:2375")
+      refute DockerUrl.unix_socket?("https://127.0.0.1:2376")
+      refute DockerUrl.unix_socket?(nil)
+    end
+  end
+
+  describe "hackney_options/1" do
+    test "disables the hackney pool for unix sockets" do
+      assert DockerUrl.hackney_options("http+unix://%2Fvar%2Frun%2Fdocker.sock") == [pool: false]
+    end
+
+    test "keeps the default pool for tcp hosts" do
+      assert DockerUrl.hackney_options("http://127.0.0.1:2375") == []
+    end
+  end
 end

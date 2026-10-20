@@ -25,7 +25,10 @@ defmodule Testcontainers.Connection do
         user_agent: Constants.user_agent()
       )
 
-    options = maybe_add_tls_options(options, docker_host_url)
+    options =
+      options
+      |> maybe_add_tls_options(docker_host_url)
+      |> maybe_add_unix_socket_options(docker_host_url)
 
     {Connection.new(options), docker_host_url, docker_host}
   end
@@ -75,6 +78,19 @@ defmodule Testcontainers.Connection do
     else
       Logger.debug("Docker TLS cert file #{path} not found; skipping #{key}")
       opts
+    end
+  end
+
+  # See DockerUrl.hackney_options/1: unix socket requests must bypass hackney's pool.
+  defp maybe_add_unix_socket_options(options, url) do
+    if DockerUrl.unix_socket?(url) do
+      adapter_opts =
+        [recv_timeout: Keyword.get(options, :recv_timeout, @timeout)] ++
+          DockerUrl.hackney_options(url)
+
+      Keyword.put(options, :adapter, {Tesla.Adapter.Hackney, adapter_opts})
+    else
+      options
     end
   end
 

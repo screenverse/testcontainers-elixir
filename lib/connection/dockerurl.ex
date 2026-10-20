@@ -1,8 +1,6 @@
 defmodule Testcontainers.DockerUrl do
   @moduledoc false
 
-  @test_client Tesla.client([], Tesla.Adapter.Hackney)
-
   def construct(docker_host) do
     case URI.parse(docker_host) do
       %URI{scheme: "unix", path: path} ->
@@ -27,15 +25,39 @@ defmodule Testcontainers.DockerUrl do
   end
 
   def test_docker_host(docker_host) do
-    url = "#{construct(docker_host)}/_ping"
+    base_url = construct(docker_host)
+    client = Tesla.client([], {Tesla.Adapter.Hackney, hackney_options(base_url)})
 
-    case Tesla.get(@test_client, url) do
+    case Tesla.get(client, "#{base_url}/_ping") do
       {:ok, _response} ->
         :ok
 
       {:error, reason} ->
         {:error, reason}
     end
+  end
+
+  @doc """
+  Returns true if the URL points at a Unix domain socket (`http+unix` scheme).
+  """
+  def unix_socket?(url) when is_binary(url) do
+    case URI.parse(url) do
+      %URI{scheme: "http+unix"} -> true
+      _ -> false
+    end
+  end
+
+  def unix_socket?(_), do: false
+
+  @doc """
+  Hackney options needed to reach the given Docker URL.
+
+  hackney >= 4.0 only pools TCP connections: a pooled `http+unix` request is
+  checked out as plain TCP to a host named after the socket path and fails
+  with `:nxdomain`. Unix socket requests therefore bypass the pool.
+  """
+  def hackney_options(url) do
+    if unix_socket?(url), do: [pool: false], else: []
   end
 
   @doc """
